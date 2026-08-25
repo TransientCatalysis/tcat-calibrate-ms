@@ -16,10 +16,19 @@ earlier pass ingested. In order:
 
 Between 3 and 4 the CO2 channel is CLAMPED at zero, and that clamp is why this
 module exists in its present form rather than as a one-line matrix multiply:
-18.4% of the CO2 points in this corpus sit exactly on it. A clamped point is not
-a measurement of zero, it is a statement that the true value is at most zero,
-and a least-squares fit that cannot tell the difference is biased toward the
-bound on the one channel the whole fit targets.
+18.4% of the CO2 points in this corpus sit exactly on it.
+
+What the clamp destroys is worth stating precisely, because the loose version
+invites the mistake that produced the clamp in the first place. The number this
+chain emits is not a concentration; it is sensitivity x (counts - background), a
+noisy ESTIMATOR of a concentration. Under additive zero-mean noise its
+expectation is the true value, so realisations below zero are exactly what an
+estimator does when the true value is near zero -- they are not impossible
+readings to be repaired. Clamping them replaces an unbiased estimator with
+`max(x, 0)`, whose expectation exceeds the truth wherever the truth is small, so
+the clamped channel is a BIASED estimator of the model's own prediction, biased
+upward in precisely the troughs where CO2 is lowest. That is the defect, and
+`floor_policy=preserve` is what avoids it.
 
 So `floor_policy` is a hashed parameter with two settings, and both are useful:
 "apply" reproduces the workbook bit for bit, which is what makes the M3
