@@ -27,8 +27,16 @@ estimator does when the true value is near zero -- they are not impossible
 readings to be repaired. Clamping them replaces an unbiased estimator with
 `max(x, 0)`, whose expectation exceeds the truth wherever the truth is small, so
 the clamped channel is a BIASED estimator of the model's own prediction, biased
-upward in precisely the troughs where CO2 is lowest. That is the defect, and
-`floor_policy=preserve` is what avoids it.
+upward wherever CO2 is lowest. That is the defect, and `floor_policy=preserve` is
+what avoids it.
+
+WHERE the clamped points actually fall is worth knowing, because it decides how
+much the defect costs. On this corpus 741 of 748 land OUTSIDE the modulated
+window -- 229 in the O2-only lead-in before the first CO pulse, 512 in the tail
+after the last one -- and none at all while CO is on. So the clamp damages the
+dead time, not the experiment, and its measured cost is correspondingly small.
+That is a property of this geometry rather than a general guarantee: a lower
+conversion or a higher floor would push clamping into the modulated window.
 
 So `floor_policy` is a hashed parameter with two settings, and both are useful:
 "apply" reproduces the workbook bit for bit, which is what makes the M3
