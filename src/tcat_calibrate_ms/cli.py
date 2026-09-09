@@ -344,7 +344,7 @@ CALIBRATE = Tool(
     add_arguments=_calibrate_arguments,
     hashed_parameters=_calibrate_hashed,
     default_durability="durable",
-    notes="tcat-analysis-coox. Inputs: raw-count dataset, ms_sensitivity, "
+    notes="tcat-campaign-coox. Inputs: raw-count dataset, ms_sensitivity, "
           "ms_fragmentation. Emits mole fractions plus a censoring flag per "
           "clamped channel.",
 )
