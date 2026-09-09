@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-fit = ["numpy"]
+fit = ["numpy", "scipy", "jax>=0.4"]  # the chain runs through tcat_kinetics.data, which imports jax
 dev = ["pytest>=7"]
 
 [project.scripts]
