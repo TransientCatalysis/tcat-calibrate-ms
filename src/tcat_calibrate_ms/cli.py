@@ -323,6 +323,9 @@ def _write_table(path: Path, table: dict) -> None:
 CALIBRATE = Tool(
     spoke=SPOKE,
     version=__version__,
+    # The tcat-* libraries whose source is part of this tool's identity. Declared,
+    # and a test asserts the declaration covers the measured import closure.
+    libraries=("tcat_kinetics",),
     name="tcat-calibrate",
     prefix="conc",
     help="Raw MS ion counts to mole fractions, flagging points that are bounds.",
