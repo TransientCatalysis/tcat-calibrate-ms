@@ -27,7 +27,7 @@ import csv
 import json
 from pathlib import Path
 from tcat_calibrate_ms import __version__  # noqa: E402
-from tcat_analysis.sdk.contract import RunContext, Tool, ToolError, entry_point
+from tcat_tool.sdk.contract import RunContext, Tool, ToolError, entry_point
 from . import calibrate
 from tcat_kinetics import data
 from tcat_kinetics._cli import SPOKE, _short_name  # noqa: F401
