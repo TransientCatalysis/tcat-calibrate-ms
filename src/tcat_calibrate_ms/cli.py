@@ -30,7 +30,11 @@ from tcat_calibrate_ms import __version__  # noqa: E402
 from tcat_tool.sdk.contract import RunContext, Tool, ToolError, entry_point
 from . import calibrate
 from tcat_kinetics import data
-from tcat_kinetics._cli import SPOKE, _short_name  # noqa: F401
+from tcat_kinetics._cli import _short_name  # noqa: F401
+
+#: This repository, stamped into every record this tool writes (not hashed:
+#: the identity is the source digest; this says where that source lives).
+SPOKE = "tcat-calibrate-ms"
 
 
 def _calibrate_arguments(p: argparse.ArgumentParser) -> None:

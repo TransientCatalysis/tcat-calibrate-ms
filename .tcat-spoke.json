@@ -1,0 +1,19 @@
+{
+  "standard_version": "0.3.0",
+  "spoke_id": "tcat-calibrate-ms",
+  "kind": "analysis",
+  "name": "tcat-calibrate-ms",
+  "stewards": [
+    {
+      "name": "A. J. Medford",
+      "institution": "Georgia Institute of Technology",
+      "role": "analysis_owner",
+      "github": "ajmedford",
+      "orcid": "0000-0001-8311-9581"
+    }
+  ],
+  "maturity": {
+    "rung": "working"
+  },
+  "notes": "Implements the declared tool `tcat-calibrate` for the PSU PRBS mass spectrometer. Instrument-specific by design; owned by the instrument lab. Steward to move to the Rioux lab (instrument_owner) once its GitHub handles are known."
+}
