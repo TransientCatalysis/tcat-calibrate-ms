@@ -225,3 +225,111 @@ def _normalize_pressure(signal, counts, normalization) -> np.ndarray:
     if form == "ratio":
         return signal * reference / pressure
     raise CalibrationError(f"unknown pressure normalisation form {form!r}")
+
+
+# ---------------------------------------------------------------------------
+# ms-relative-closure: the chain of PSU's 2026 Hiden HPR-20 workbooks.
+# ---------------------------------------------------------------------------
+#
+# A different instrument setup, and a different SENSOR MODEL rather than the same
+# one with other numbers. The 2026 MASsoft runs log no analyser pressure, so
+# nothing can be normalised to the pressure a sensitivity was determined at.
+# PSU's workbook instead divides every channel by a RELATIVE sensitivity and
+# normalises the five weighted signals to sum to one -- the He carrier is the
+# internal standard, and the analyser's pressure drift cancels in the ratio.
+#
+# Read from the workbook's formulas, not its labels (the 2025 lesson: the two
+# disagreed then). Per scan, with c the count rate of each mass and a_s the
+# response factor PSU calls "a":
+#
+#     CO*  = c_CO - f(CO2->CO) * c_CO2                    cracking, raw CO2
+#     T    = c_CO2/a_CO2 + c_Ar/a_Ar + c_O2/a_O2 + CO*/a_CO + c_He/a_He
+#     x_s  = (c_s / a_s) / T                              for He, O2, Ar
+#     x_CO = (CO* / a_CO) / T
+#     x_CO2 = ((c_CO2 - f(CO->CO2) * CO*) / a_CO2) / T
+#
+# Three things in it are worth keeping in view:
+#
+# * The total T uses the RAW CO2 signal while x_CO2 uses the corrected one, so the
+#   five fractions do not sum to exactly one. Reproduced, not repaired.
+# * f(CO->CO2) is not cracking -- CO does not fragment onto m/z 44. It is the
+#   CO-tracking background on the CO2 channel that the 2025 chain carried as a
+#   `baseline` slope (0.0016 then, 0.0016-0.0017 now), applied here to the
+#   CORRECTED CO. It is stored as a matrix entry because "this fraction of the
+#   CO signal appears on m/z 44" is exactly what a matrix entry says.
+# * The O2 channel is NOT deconvolved. The workbook declares CO2->O and CO->O
+#   splits and no formula reads them; the calibration records them under
+#   `declared_unused`.
+#
+# There is no floor and no clamp in this chain, so it creates no censoring.
+#
+# The calibration stores `sensitivity` = 1/a_s, because the schema's sensitivity
+# MULTIPLIES the signal. The closure is homogeneous in the weights, so this is the
+# workbook's chain exactly; in floating point it reproduces PSU's fractions to
+# within a few ULP rather than bit for bit (division by a and multiplication by
+# 1/a round differently), and the test says so.
+
+#: Output channel -> source count-rate column. Order is the order of the scan,
+#: which is also the order the per-mass time columns are offset in.
+CLOSURE_SOURCES: dict[str, str] = {
+    "he_frac": "he_cps",
+    "co_frac": "co_cps",
+    "o2_frac": "o2_cps",
+    "ar_frac": "ar_cps",
+    "co2_frac": "co2_cps",
+}
+
+
+def apply_closure(
+    counts: dict[str, np.ndarray],
+    sensitivity: dict,
+    fragmentation: dict,
+    *,
+    when: str | None = None,
+) -> Calibrated:
+    """The ms-relative-closure chain. Same artifacts in, same shape out."""
+    channels = _entry_for(sensitivity, when).get("channels") or {}
+    matrix = _entry_for(fragmentation, when).get("matrix") or {}
+
+    missing = [name for name in CLOSURE_SOURCES if name not in channels]
+    if missing:
+        raise CalibrationError(
+            f"calibration {sensitivity.get('calibration_id')} has no coefficients "
+            f"for {missing}; the closure normalises over all of "
+            f"{list(CLOSURE_SOURCES)}, so a missing one changes every fraction"
+        )
+    for key in ("CO2->CO", "CO->CO2"):
+        if key not in matrix:
+            raise CalibrationError(
+                f"the closure chain needs {key!r}, absent from calibration "
+                f"{fragmentation.get('calibration_id')} (has: {sorted(matrix)})"
+            )
+    for name, column in CLOSURE_SOURCES.items():
+        if column not in counts:
+            raise CalibrationError(
+                f"channel {name} is calibrated from {column!r}, which is not a "
+                f"column of this dataset (has: {sorted(counts)})"
+            )
+        if channels[name].get("offset", 0.0):
+            raise CalibrationError(
+                f"{name} carries an offset; a closure over relative sensitivities "
+                "has no place for one, so the calibration describes another chain"
+            )
+
+    c = {name: np.array(counts[col], dtype=float) for name, col in CLOSURE_SOURCES.items()}
+    w = {name: float(channels[name]["sensitivity"]) for name in CLOSURE_SOURCES}
+
+    co = c["co_frac"] - float(matrix["CO2->CO"]) * c["co2_frac"]
+    # Summed in the workbook's own order, which is not the scan order.
+    total = (c["co2_frac"] * w["co2_frac"] + c["ar_frac"] * w["ar_frac"]
+             + c["o2_frac"] * w["o2_frac"] + co * w["co_frac"]
+             + c["he_frac"] * w["he_frac"])
+    co2 = c["co2_frac"] - float(matrix["CO->CO2"]) * co
+
+    out = Calibrated()
+    out.columns["he_frac"] = c["he_frac"] * w["he_frac"] / total
+    out.columns["co_frac"] = co * w["co_frac"] / total
+    out.columns["o2_frac"] = c["o2_frac"] * w["o2_frac"] / total
+    out.columns["ar_frac"] = c["ar_frac"] * w["ar_frac"] / total
+    out.columns["co2_frac"] = co2 * w["co2_frac"] / total
+    return out
