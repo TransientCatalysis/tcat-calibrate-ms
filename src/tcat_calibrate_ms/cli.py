@@ -50,6 +50,14 @@ def _calibrate_arguments(p: argparse.ArgumentParser) -> None:
                         "marks the same points")
 
 
+#: The sensor models this spoke implements. `sensor_model` was hashed and never read
+#: until 2026-10-04 (one chain, whatever the name said); a value not listed here is
+#: now refused rather than silently given the default chain.
+DECONVOLVED = "ms-deconvolved-linear"
+CLOSURE = "ms-relative-closure"
+SENSOR_MODELS = (DECONVOLVED, CLOSURE)
+
+
 def _calibrate_hashed(args, params: dict) -> dict:
     """Everything that changes the numbers, and nothing that does not.
 
@@ -60,9 +68,13 @@ def _calibrate_hashed(args, params: dict) -> dict:
     """
     out = dict(params)
     out.setdefault("interpolation", args.interpolation)
-    out.setdefault("floor_policy", args.floor_policy)
     if args.sensor_model is not None:
         out.setdefault("sensor_model", args.sensor_model)
+    # The closure chain has no floor, so floor_policy means nothing there and is
+    # canonicalised away -- otherwise one computation would carry two ids. Under the
+    # deconvolved chain it stays hashed exactly as before, so no existing id moves.
+    if out.get("sensor_model") != CLOSURE:
+        out.setdefault("floor_policy", args.floor_policy)
     return out
 
 
@@ -140,6 +152,22 @@ def _calibrate(ctx: RunContext) -> None:
             "as already applied, so it is not a raw-count layer. Point this tool "
             "at the counts."
         )
+
+    model = ctx.parameters.get("sensor_model", DECONVOLVED)
+    if model not in SENSOR_MODELS:
+        raise ToolError(
+            f"sensor_model={model!r} is not implemented here (this spoke implements "
+            f"{list(SENSOR_MODELS)}); running another chain under its name would "
+            "mint a wrong trace under a correct-looking id"
+        )
+    if model == CLOSURE:
+        if "floor_policy" in ctx.parameters:
+            raise ToolError(
+                "floor_policy has no meaning under sensor_model=ms-relative-closure: "
+                "that chain has no floor and clamps nothing. Leave it unset."
+            )
+        _write_closure(ctx, document, table, sensitivity, fragmentation)
+        return
 
     result = calibrate.apply_calibration(
         table, sensitivity, fragmentation,
@@ -242,6 +270,86 @@ def _calibrate(ctx: RunContext) -> None:
     )
     ctx.log(f"wrote {len(next(iter(out.values())))} rows, "
             f"{len(out)} columns, floor_policy={policy}")
+
+
+def _write_closure(ctx: RunContext, document: dict, table: dict,
+                   sensitivity: dict, fragmentation: dict) -> None:
+    """The ms-relative-closure chain's derived dataset. See calibrate.apply_closure."""
+    try:
+        result = calibrate.apply_closure(table, sensitivity, fragmentation)
+    except calibrate.CalibrationError as exc:
+        raise ToolError(str(exc)) from exc
+
+    out: dict = {}
+    for prefix in ("he", "co", "o2", "ar", "co2"):
+        time_column = f"{prefix}_time_s"
+        if time_column in table:
+            out[time_column] = table[time_column]
+        out[f"{prefix}_frac"] = result.columns[f"{prefix}_frac"]
+
+    source = document.get("channels") or {}
+    channels: dict[str, dict] = {}
+    for prefix, species, mz in (("he", "He", 4), ("co", "CO", 28), ("o2", "O2", 32),
+                                ("ar", "Ar", 40), ("co2", "CO2", 44)):
+        time_column = f"{prefix}_time_s"
+        if time_column in source:
+            channels[time_column] = dict(source[time_column])
+        rate = source.get(f"{prefix}_cps") or {}
+        channels[f"{prefix}_frac"] = {
+            "units": "1",
+            "quantity": "mole_fraction",
+            "mz": rate.get("mz", mz),
+            "species": rate.get("species", species),
+            "uncertainty": {"kind": "none", "noise_model": {
+                "family": "unknown",
+                "notes": ("No uncertainty is stated for the relative sensitivities or "
+                          "the cracking fraction, so none is propagated. Declared "
+                          "unknown rather than invented."),
+            }},
+            **({"time_column": time_column} if time_column in source else {}),
+        }
+
+    matrix = calibrate._entry_for(fragmentation).get("matrix") or {}
+    derived = dict(document)
+    derived["layer"] = "derived"
+    derived["calibration_ref"] = f"art://{sensitivity.get('calibration_id')}"
+    derived["dataset_id"] = f"{document['dataset_id']}-conc"
+    derived["channels"] = channels
+    derived["files"] = []
+    derived["corrections_applied"] = list(document.get("corrections_applied") or []) + [
+        {
+            "name": "ms_fragmentation_split",
+            "description": (f"CO2->CO = {matrix['CO2->CO']} subtracted from the CO channel "
+                            f"(raw CO2), then CO->CO2 = {matrix['CO->CO2']} of the corrected CO "
+                            "subtracted from the CO2 channel. O2 is not deconvolved."),
+            "artifact_ref": f"art://{fragmentation.get('calibration_id')}",
+        },
+        {
+            "name": "linear_calibration",
+            "description": ("Relative sensitivities with closure normalisation: each channel's "
+                            "weighted signal divided by the sum over He, CO, O2, Ar and CO2 "
+                            "(He is the internal standard; no analyser pressure is used)."),
+            "artifact_ref": f"art://{sensitivity.get('calibration_id')}",
+        },
+    ]
+    derived["provenance"] = {
+        **document.get("provenance", {}),
+        "artifact_id": ctx.artifact_id,
+        "tool": {"name": "tcat-calibrate", "version": "0.2.0", "git_sha": "unknown"},
+        "inputs": list(ctx.inputs),
+        "parameters": dict(ctx.parameters),
+        "durability": ctx.durability,
+    }
+    derived["notes"] = (
+        (document.get("notes", "") + "\n\n").strip()
+        + "\n\nDERIVED FROM RAW COUNT RATES by tcat-calibrate, sensor_model="
+        "ms-relative-closure: cracking deconvolution, then relative sensitivities "
+        "normalised to sum to one. No floor, so no censoring."
+    ).strip()
+
+    _write_table(ctx.workdir / "concentrations.csv", out)
+    (ctx.workdir / "dataset.json").write_text(json.dumps(derived, indent=2) + "\n", encoding="utf-8")
+    ctx.log(f"ms-relative-closure: wrote {len(next(iter(out.values())))} rows, {len(out)} columns")
 
 
 def _calibrated_channels(document: dict, result) -> dict:
