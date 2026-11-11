@@ -234,7 +234,7 @@ def _normalize_pressure(signal, counts, normalization) -> np.ndarray:
 # ---------------------------------------------------------------------------
 #
 # A different instrument setup, and a different SENSOR MODEL rather than the same
-# one with other numbers. The 2026 MASsoft runs log no analyser pressure, so
+# one with other numbers. That instrument's export logs no analyser pressure, so
 # nothing can be normalised to the pressure a sensitivity was determined at.
 # The workbook instead divides every channel by a RELATIVE sensitivity and
 # normalises the five weighted signals to sum to one -- the He carrier is the
