@@ -1,4 +1,6 @@
-"""Raw ion counts to mole fractions, for the PSU CO-oxidation quadrupole.
+"""Raw ion counts to mole fractions, for a CO-oxidation PRBS quadrupole.
+
+The chain is the one in the calibration workbook of Penn State's instrument.
 
 The chain has four stages and the workbook applies all four before anything the
 earlier pass ingested. In order:
@@ -15,8 +17,8 @@ earlier pass ingested. In order:
    counts-per-pressure rather than counts.
 
 Between 3 and 4 the CO2 channel is CLAMPED at zero, and that clamp is why this
-module exists in its present form rather than as a one-line matrix multiply:
-18.4% of the CO2 points in this corpus sit exactly on it.
+module exists in its present form rather than as a one-line matrix multiply: a
+substantial share of the CO2 points in the measured corpus sit exactly on it.
 
 What the clamp destroys is worth stating precisely, because the loose version
 invites the mistake that produced the clamp in the first place. The number this
@@ -31,19 +33,19 @@ upward wherever CO2 is lowest. That is the defect, and `floor_policy=preserve` i
 what avoids it.
 
 WHERE the clamped points actually fall is worth knowing, because it decides how
-much the defect costs. On this corpus 741 of 748 land OUTSIDE the modulated
-window -- 229 in the O2-only lead-in before the first CO pulse, 512 in the tail
-after the last one -- and none at all while CO is on. So the clamp damages the
-dead time, not the experiment, and its measured cost is correspondingly small.
+much the defect costs. On the measured corpus nearly all of them land OUTSIDE
+the modulated window -- in the O2-only lead-in before the first CO pulse and in
+the tail after the last one -- and none at all while CO is on. So the clamp
+damages the dead time, not the experiment, and its measured cost is correspondingly small.
 That is a property of this geometry rather than a general guarantee: a lower
 conversion or a higher floor would push clamping into the modulated window.
 
 So `floor_policy` is a hashed parameter with two settings, and both are useful:
-"apply" reproduces the workbook bit for bit, which is what makes the M3
-reproduction checkable at all; "preserve" keeps the pre-clamp value, which is
-the unbiased (if occasionally negative) estimate. Either way the censoring flag
-marks the same points, because it records where the floor WOULD bind, not what
-was done about it.
+"apply" reproduces the workbook bit for bit, which is what makes a
+reproduction of the published fit checkable at all; "preserve" keeps the
+pre-clamp value, which is the unbiased (if occasionally negative) estimate.
+Either way the censoring flag marks the same points, because it records where
+the floor WOULD bind, not what was done about it.
 
 Structure lives here; every number comes from the calibration artifacts.
 """
@@ -228,19 +230,19 @@ def _normalize_pressure(signal, counts, normalization) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# ms-relative-closure: the chain of PSU's 2026 Hiden HPR-20 workbooks.
+# ms-relative-closure: the chain of Penn State's 2026 Hiden HPR-20 workbooks.
 # ---------------------------------------------------------------------------
 #
 # A different instrument setup, and a different SENSOR MODEL rather than the same
 # one with other numbers. The 2026 MASsoft runs log no analyser pressure, so
 # nothing can be normalised to the pressure a sensitivity was determined at.
-# PSU's workbook instead divides every channel by a RELATIVE sensitivity and
+# The workbook instead divides every channel by a RELATIVE sensitivity and
 # normalises the five weighted signals to sum to one -- the He carrier is the
 # internal standard, and the analyser's pressure drift cancels in the ratio.
 #
 # Read from the workbook's formulas, not its labels (the 2025 lesson: the two
 # disagreed then). Per scan, with c the count rate of each mass and a_s the
-# response factor PSU calls "a":
+# response factor the workbook calls "a":
 #
 #     CO*  = c_CO - f(CO2->CO) * c_CO2                    cracking, raw CO2
 #     T    = c_CO2/a_CO2 + c_Ar/a_Ar + c_O2/a_O2 + CO*/a_CO + c_He/a_He
@@ -254,7 +256,7 @@ def _normalize_pressure(signal, counts, normalization) -> np.ndarray:
 #   five fractions do not sum to exactly one. Reproduced, not repaired.
 # * f(CO->CO2) is not cracking -- CO does not fragment onto m/z 44. It is the
 #   CO-tracking background on the CO2 channel that the 2025 chain carried as a
-#   `baseline` slope (0.0016 then, 0.0016-0.0017 now), applied here to the
+#   `baseline` slope (much the same value in both), applied here to the
 #   CORRECTED CO. It is stored as a matrix entry because "this fraction of the
 #   CO signal appears on m/z 44" is exactly what a matrix entry says.
 # * The O2 channel is NOT deconvolved. The workbook declares CO2->O and CO->O
@@ -265,8 +267,8 @@ def _normalize_pressure(signal, counts, normalization) -> np.ndarray:
 #
 # The calibration stores `sensitivity` = 1/a_s, because the schema's sensitivity
 # MULTIPLIES the signal. The closure is homogeneous in the weights, so this is the
-# workbook's chain exactly; in floating point it reproduces PSU's fractions to
-# within a few ULP rather than bit for bit (division by a and multiplication by
+# workbook's chain exactly; in floating point it reproduces the workbook's
+# fractions to within a few ULP rather than bit for bit (division by a and multiplication by
 # 1/a round differently), and the test says so.
 
 #: Output channel -> source count-rate column. Order is the order of the scan,

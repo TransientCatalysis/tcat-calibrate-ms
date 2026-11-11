@@ -15,5 +15,5 @@
   "maturity": {
     "rung": "working"
   },
-  "notes": "Implements the declared tool `tcat-calibrate` for the PSU PRBS mass spectrometer. Instrument-specific by design; owned by the instrument lab. Steward to move to the Rioux lab (instrument_owner) once its GitHub handles are known."
+  "notes": "Implements the declared tool `tcat-calibrate` for a quadrupole mass spectrometer on a PRBS reactor; the chains follow the calibration workbooks of Penn State's Hiden HPR-20. Instrument-specific by design; owned by the instrument lab."
 }

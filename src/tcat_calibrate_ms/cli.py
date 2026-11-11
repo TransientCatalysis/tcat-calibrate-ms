@@ -62,7 +62,7 @@ def _calibrate_hashed(args, params: dict) -> dict:
     """Everything that changes the numbers, and nothing that does not.
 
     floor_policy belongs here and it is not a formality: the two settings differ
-    on 18.4% of the CO2 points in this corpus. Left unhashed, a clamped trace and
+    on a substantial share of the CO2 points in the measured corpus. Left unhashed, a clamped trace and
     an unclamped one would collide on the same artifact id and the cache would
     hand back whichever ran first, forever.
     """

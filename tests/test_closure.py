@@ -1,7 +1,7 @@
-"""ms-relative-closure: PSU's 2026 HPR-20 chain, held to its own algebra.
+"""ms-relative-closure: Penn State's 2026 HPR-20 chain, held to its own algebra.
 
-The reproduction of PSU's workbook values (196,470 fractions, within 5 ULP) runs
-where the data is, in the data spoke. These tests pin the structure: the order of
+The reproduction of the workbook's own values (to within a few ULP) runs where
+the data is, in the data spoke. These tests pin the structure: the order of
 the corrections, what the total is summed over, and what is refused.
 """
 
