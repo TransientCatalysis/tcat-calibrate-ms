@@ -47,6 +47,96 @@ DECONVOLVED = "ms-deconvolved-linear"
 CLOSURE = "ms-relative-closure"
 SENSOR_MODELS = (DECONVOLVED, CLOSURE)
 
+#: The layer this tool consumes, as the hub's declaration says (`signal`, layer
+#: canonical). The standard's layers name the state of the CONTAINER, not of the
+#: quantity: a canonical MS file holds raw ion counts -- tidy, with units and
+#: uncertainty declared per channel -- and that is what a calibration reads. A
+#: raw-layer record describes an instrument file that has not passed that gate
+#: and stays in its data spoke; a derived one has already had a sensor model
+#: applied. Neither is this tool's input.
+SIGNAL_LAYER = "canonical"
+
+#: The one table this tool writes, and the name its manifest entry carries.
+TABLE = "concentrations.csv"
+
+#: Fields of the input record that are NOT true of the output, so the derived
+#: record does not carry them. `maturity` and `stewards` say how much weight a
+#: record bears and who answers for it: a review of the counts is not a review of
+#: the calibrated trace. `notes` is the narrative of the measurement and stays
+#: with the measurement, which the derived record cites -- and tcat-ingest does
+#: not hash it, so copying it here would put unhashed text into this artifact's
+#: bytes. `provenance`, `files`, `channels`, `layer`, `dataset_id` and
+#: `calibration_ref` describe the input's bytes and are written new.
+NOT_INHERITED = frozenset({
+    "maturity", "stewards", "notes", "provenance", "files", "channels", "layer",
+    "dataset_id", "calibration_ref", "corrections_applied",
+})
+
+
+def _require_canonical(document: dict) -> None:
+    """Refuse a signal that is not the canonical layer, by field and by reason."""
+    layer = document.get("layer")
+    if layer == SIGNAL_LAYER:
+        return
+    why = {
+        "raw": "A raw-layer record describes an instrument file as produced, which has "
+               "not passed the canonical gate (tidy, units and uncertainty declared per "
+               "channel). Write the canonical record of the counts in the data spoke and "
+               "ingest that.",
+        "derived": "A derived trace has already had a sensor model applied; applying "
+                   "another would look completely normal and be wrong.",
+    }.get(layer, "")
+    raise ToolError(
+        f"dataset {document.get('dataset_id')}: layer is {layer!r}, and this tool "
+        f"consumes the {SIGNAL_LAYER} layer -- raw counts in a canonical container, "
+        f"which is what tcat-ingest emits. {why}".rstrip())
+
+
+def _write_derived(ctx: RunContext, document: dict, table: dict, *, channels: dict,
+                   corrections: list, calibration_id: str, notes: str) -> None:
+    """Write the table and the derived dataset record that describes it.
+
+    The record inherits what is true of the output (the sample, the protocol, the
+    instrument, the access terms, the status) and writes the rest new. Its
+    `provenance` is this artifact's own id: the record the SDK commits beside the
+    document, in the same atomic rename, IS the provenance, stamped from the code
+    that ran. Repeating it inline would need a wall-clock `created_at` inside a
+    payload whose id promises fixed bytes, and until 2026-11 this function's
+    predecessor copied the INPUT's record instead -- its notes, its autonomy
+    level and its timestamp -- under a tool block that was a literal.
+
+    The record is validated before anything is committed: the declaration says
+    the output validates against `dataset`, so an invalid one is refused here.
+    """
+    from tcat_data import ManifestEntry, validate_dataset
+
+    _write_table(ctx.workdir / TABLE, table)
+    derived = {k: v for k, v in document.items() if k not in NOT_INHERITED}
+    derived["layer"] = "derived"
+    derived["dataset_id"] = f"{document['dataset_id']}-conc"
+    derived["calibration_ref"] = f"art://{calibration_id}"
+    derived["channels"] = channels
+    derived["files"] = [ManifestEntry.from_file(
+        ctx.workdir / TABLE, repo_root=ctx.workdir, media_type="text/csv").to_dict()]
+    derived["corrections_applied"] = list(document.get("corrections_applied") or []) + corrections
+    derived["provenance"] = ctx.artifact_id
+    derived["notes"] = notes
+
+    report = validate_dataset(derived)
+    if not report.ok:
+        raise ToolError(
+            "the derived dataset record does not validate against the data standard, "
+            f"so nothing is committed:\n{report.render()}")
+    (ctx.workdir / "dataset.json").write_text(
+        json.dumps(derived, indent=2) + "\n", encoding="utf-8")
+
+
+def _source_sentence(ctx: RunContext, document: dict) -> str:
+    return (f"Computed from dataset {document.get('dataset_id')} (artifact "
+            f"{ctx.inputs[0]}). The narrative of the measurement -- pretreatment, "
+            "deviations, why a run was flagged -- is in that record's notes and is "
+            "not repeated here.")
+
 
 def _calibrate_hashed(args, params: dict) -> dict:
     """Everything that changes the numbers, and nothing that does not.
@@ -113,6 +203,7 @@ def _calibrate(ctx: RunContext) -> None:
     """
     signal_dir = ctx.input_path(0)
     document = data.read_dataset_document(signal_dir)
+    _require_canonical(document)
     table = data.read_table(signal_dir)
 
     calibrations = _read_calibrations(ctx, len(ctx.inputs))
@@ -132,14 +223,14 @@ def _calibrate(ctx: RunContext) -> None:
             raise ToolError(
                 f"dataset {document.get('dataset_id')} already records "
                 f"{cal_id} under corrections_applied. Applying it again would "
-                "look completely normal and be wrong. This tool wants the RAW "
-                "counts layer; the pre-calibrated extract is not its input."
+                "look completely normal and be wrong. This tool wants the raw "
+                "COUNTS; the pre-calibrated extract is not its input."
             )
     if "linear_calibration" in names or "ms_fragmentation_split" in names:
         raise ToolError(
             f"dataset {document.get('dataset_id')} records "
             f"{sorted(names & {'linear_calibration', 'ms_fragmentation_split'})} "
-            "as already applied, so it is not a raw-count layer. Point this tool "
+            "as already applied, so it does not hold raw counts. Point this tool "
             "at the counts."
         )
 
@@ -178,71 +269,50 @@ def _calibrate(ctx: RunContext) -> None:
         ctx.log(f"{channel}: {int(mask.sum())} of {len(mask)} points "
                 f"({mask.mean():.1%}) are at the floor, flagged in {flag}")
 
-    derived = dict(document)
-    derived["layer"] = "derived"
-    derived["calibration_ref"] = f"art://{sensitivity.get('calibration_id')}"
-    derived["dataset_id"] = f"{document['dataset_id']}-conc"
-    derived["channels"] = channels
-    derived["files"] = []
-    derived["corrections_applied"] = (
-        list(document.get("corrections_applied") or [])
-        + [
-            {
-                "name": "ms_fragmentation_split",
-                "description": (
-                    "Cracking contributions deconvolved: "
-                    + ", ".join(
-                        f"{key} = {value}" for key, value in
-                        sorted((fragmentation["entries"][0].get("matrix") or {}).items())
-                    )
-                    + ". CO was deconvolved before the O2 channel consumed it."
-                ),
-                "artifact_ref": f"art://{fragmentation.get('calibration_id')}",
-            },
-            {
-                "name": "linear_calibration",
-                "description": (
-                    "Ion counts mapped to mole fractions, including the CO2 "
-                    "channel's pressure normalisation and CO-tracking baseline. "
-                    "The O2 channel is calibrated against counts divided by "
-                    "analyser pressure."
-                ),
-                "artifact_ref": f"art://{sensitivity.get('calibration_id')}",
-            },
-        ]
-        + (
-            [{
-                "name": "floor_clamp",
-                "description": (
-                    "Channels with a declared floor were clamped at it: "
-                    + ", ".join(f"{name} at {value}"
-                                for name, value in sorted(result.floors.items()))
-                    + ". Which points that bound applies to is in each channel's "
-                    "censoring.flag_column -- they are NOT measurements of the "
-                    "floor value."
-                ),
-                "artifact_ref": f"art://{sensitivity.get('calibration_id')}",
-            }]
-            if ctx.parameters.get("floor_policy", "apply") == "apply"
-            and result.floors else []
-        )
-    )
-    derived["provenance"] = {
-        **document.get("provenance", {}),
-        "artifact_id": ctx.artifact_id,
-        "tool": {"name": "tcat-calibrate", "version": "0.2.0", "git_sha": "unknown"},
-        "inputs": list(ctx.inputs),
-        "parameters": dict(ctx.parameters),
-        "durability": ctx.durability,
-    }
     policy = ctx.parameters.get("floor_policy", "apply")
-    derived["notes"] = (
-        (document.get("notes", "") + "\n\n").strip()
-        + "\n\nDERIVED FROM RAW COUNTS by tcat-calibrate: cracking "
-        "deconvolution, pressure normalisation, baseline subtraction, and a "
-        "linear sensitivity, in that order. Reproducing the source workbook's "
-        "own mole fractions from this chain is a test in this spoke "
-        "(tests/test_calibration.py).\n\n"
+    corrections = [
+        {
+            "name": "ms_fragmentation_split",
+            "description": (
+                "Cracking contributions deconvolved: "
+                + ", ".join(
+                    f"{key} = {value}" for key, value in
+                    sorted((fragmentation["entries"][0].get("matrix") or {}).items())
+                )
+                + ". CO was deconvolved before the O2 channel consumed it."
+            ),
+            "artifact_ref": f"art://{fragmentation.get('calibration_id')}",
+        },
+        {
+            "name": "linear_calibration",
+            "description": (
+                "Ion counts mapped to mole fractions, including the CO2 "
+                "channel's pressure normalisation and CO-tracking baseline. "
+                "The O2 channel is calibrated against counts divided by "
+                "analyser pressure."
+            ),
+            "artifact_ref": f"art://{sensitivity.get('calibration_id')}",
+        },
+    ] + (
+        [{
+            "name": "floor_clamp",
+            "description": (
+                "Channels with a declared floor were clamped at it: "
+                + ", ".join(f"{name} at {value}"
+                            for name, value in sorted(result.floors.items()))
+                + ". Which points that bound applies to is in each channel's "
+                "censoring.flag_column -- they are NOT measurements of the "
+                "floor value."
+            ),
+            "artifact_ref": f"art://{sensitivity.get('calibration_id')}",
+        }]
+        if policy == "apply" and result.floors else []
+    )
+    notes = (
+        "DERIVED FROM RAW COUNTS by tcat-calibrate, sensor_model="
+        f"{DECONVOLVED}: cracking deconvolution, pressure normalisation, baseline "
+        "subtraction, and a linear sensitivity, in that order. "
+        + _source_sentence(ctx, document) + "\n\n"
         + (
             "floor_policy=apply: clamped points carry the floor value and are "
             "flagged. A least-squares fit that ignores the flag treats each one "
@@ -252,12 +322,9 @@ def _calibrate(ctx: RunContext) -> None:
             "excursions included. Not physical point by point, but unbiased, "
             "and the flag still marks which points the source would have clamped."
         )
-    ).strip()
-
-    _write_table(ctx.workdir / "concentrations.csv", out)
-    (ctx.workdir / "dataset.json").write_text(
-        json.dumps(derived, indent=2) + "\n", encoding="utf-8"
     )
+    _write_derived(ctx, document, out, channels=channels, corrections=corrections,
+                   calibration_id=sensitivity.get("calibration_id"), notes=notes)
     ctx.log(f"wrote {len(next(iter(out.values())))} rows, "
             f"{len(out)} columns, floor_policy={policy}")
 
@@ -300,13 +367,7 @@ def _write_closure(ctx: RunContext, document: dict, table: dict,
         }
 
     matrix = calibrate._entry_for(fragmentation).get("matrix") or {}
-    derived = dict(document)
-    derived["layer"] = "derived"
-    derived["calibration_ref"] = f"art://{sensitivity.get('calibration_id')}"
-    derived["dataset_id"] = f"{document['dataset_id']}-conc"
-    derived["channels"] = channels
-    derived["files"] = []
-    derived["corrections_applied"] = list(document.get("corrections_applied") or []) + [
+    corrections = [
         {
             "name": "ms_fragmentation_split",
             "description": (f"CO2->CO = {matrix['CO2->CO']} subtracted from the CO channel "
@@ -322,23 +383,14 @@ def _write_closure(ctx: RunContext, document: dict, table: dict,
             "artifact_ref": f"art://{sensitivity.get('calibration_id')}",
         },
     ]
-    derived["provenance"] = {
-        **document.get("provenance", {}),
-        "artifact_id": ctx.artifact_id,
-        "tool": {"name": "tcat-calibrate", "version": "0.2.0", "git_sha": "unknown"},
-        "inputs": list(ctx.inputs),
-        "parameters": dict(ctx.parameters),
-        "durability": ctx.durability,
-    }
-    derived["notes"] = (
-        (document.get("notes", "") + "\n\n").strip()
-        + "\n\nDERIVED FROM RAW COUNT RATES by tcat-calibrate, sensor_model="
-        "ms-relative-closure: cracking deconvolution, then relative sensitivities "
-        "normalised to sum to one. No floor, so no censoring."
-    ).strip()
-
-    _write_table(ctx.workdir / "concentrations.csv", out)
-    (ctx.workdir / "dataset.json").write_text(json.dumps(derived, indent=2) + "\n", encoding="utf-8")
+    notes = (
+        "DERIVED FROM RAW COUNT RATES by tcat-calibrate, sensor_model="
+        f"{CLOSURE}: cracking deconvolution, then relative sensitivities "
+        "normalised to sum to one. No floor, so no censoring. "
+        + _source_sentence(ctx, document)
+    )
+    _write_derived(ctx, document, out, channels=channels, corrections=corrections,
+                   calibration_id=sensitivity.get("calibration_id"), notes=notes)
     ctx.log(f"ms-relative-closure: wrote {len(next(iter(out.values())))} rows, {len(out)} columns")
 
 
@@ -430,7 +482,8 @@ CALIBRATE = Tool(
     libraries=("tcat_kinetics",),
     name="tcat-calibrate",
     prefix="conc",
-    help="Raw MS ion counts to mole fractions, flagging points that are bounds.",
+    help="Raw MS ion counts (a canonical-layer dataset) to mole fractions, flagging "
+         "points that are bounds.",
     run=_calibrate,
     # The contract minimum, not this chain's requirement. Counting inputs is the
     # wrong gate: what this tool needs is a sensitivity AND a cracking matrix,
@@ -442,7 +495,7 @@ CALIBRATE = Tool(
     add_arguments=_calibrate_arguments,
     hashed_parameters=_calibrate_hashed,
     default_durability="durable",
-    notes="Inputs: raw-count dataset, ms_sensitivity, "
+    notes="Inputs: a canonical-layer dataset of raw counts, ms_sensitivity, "
           "ms_fragmentation. Emits mole fractions plus a censoring flag per "
           "clamped channel.",
 )

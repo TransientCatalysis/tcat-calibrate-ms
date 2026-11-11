@@ -18,6 +18,27 @@ tcat-calibrate-ms --version
 tcat-conform tcat-calibrate-ms --as tcat-calibrate   # the gate
 ```
 
+## What it reads and what it writes
+
+**Reads** a canonical-layer dataset of raw counts (what `tcat-ingest` emits) and two
+calibrations, an `ms_sensitivity` and an `ms_fragmentation`. The standard's layers name the
+state of the container, not of the quantity: raw counts in a tidy file with units and
+uncertainty per channel are the *canonical* layer. A `raw`-layer or `derived` signal is
+refused by name, as is a dataset that already records a calibration under
+`corrections_applied`. The dataset's `provenance` may be an inline record or the bare
+artifact id the data standard allows for hand-authored records; the tool does not read it.
+
+**Writes** `concentrations.csv` and a derived `dataset.json` that validates against the data
+standard (a record that would not is refused, and nothing is committed):
+
+- `files` lists the table, checksummed;
+- `provenance` is the artifact's own id. The record the SDK commits beside the document is
+  the provenance, stamped from the code that ran, so the document repeats neither a tool
+  version nor a timestamp, and two runs of one computation write the same bytes;
+- it inherits what is true of the output (sample, protocol, instrument, access terms,
+  status) and not what describes the input record: its `maturity`, its `stewards` and its
+  free-text `notes` stay with the input, which the derived notes name.
+
 ## Where it came from
 
 Extracted on 2026-09-09, with its history (`git filter-repo`, so `git log --follow` reaches
