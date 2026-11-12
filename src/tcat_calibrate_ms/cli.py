@@ -539,6 +539,10 @@ CALIBRATE = Tool(
     max_inputs=4,
     add_arguments=_calibrate_arguments,
     hashed_parameters=_calibrate_hashed,
+    # The three --param keys this chain reads. The declaration it shares with the IR
+    # implementation lists the band-fit parameters too, which this one would hash
+    # and ignore, so the set is explicit rather than "declaration".
+    known_parameters=("sensor_model", "interpolation", "floor_policy"),
     default_durability="durable",
     notes="Inputs: a canonical-layer dataset of raw counts, ms_sensitivity, "
           "ms_fragmentation. Emits mole fractions plus a censoring flag per "
