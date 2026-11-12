@@ -265,3 +265,47 @@ def test_a_signal_that_is_not_the_canonical_layer_is_refused_by_name(tmp_path, c
     assert rc == 2 and out == ""
     assert f"layer is {layer!r}" in err and "canonical" in err and "dataset run" in err
     assert list(store.iter_ids(prefix="conc")) == []
+
+
+@pytest.mark.parametrize("rule", ["linear", "previous"])
+def test_an_interpolation_rule_other_than_hold_constant_is_refused(tmp_path, capsys, rule):
+    """`interpolation` was hashed and never read: every value ran the hold-constant
+    code. Refused by name now, and nothing is committed."""
+    store, _ = _store(tmp_path, CLOSURE)
+    rc = CALIBRATE.main(["--in", SIGNAL, "--in", SENSITIVITY, "--in", FRAGMENTATION,
+                         "--store", str(store.root), "--sensor-model", CLOSURE, "--interpolation", rule])
+    captured = capsys.readouterr()
+    assert rc == 2 and captured.out == ""
+    assert f"interpolation={rule!r}" in captured.err and "hold_constant" in captured.err
+    assert list(store.iter_ids(prefix="conc")) == []
+
+
+@BOTH
+def test_a_calibration_with_more_than_one_entry_is_refused_by_name(tmp_path, capsys, model):
+    """With no time-indexed interpolation wired, the chain used to take the FIRST of
+    several entries silently: a calibration the record says was superseded."""
+    store, _ = _store(tmp_path, model)
+    path = Path(store.get(SENSITIVITY)) / "calibration.json"
+    document = json.loads(path.read_text())
+    later = json.loads(json.dumps(document["entries"][0]))
+    document["entries"] = [{**document["entries"][0], "valid_from": "2026-01-01T00:00:00Z"},
+                           {**later, "valid_from": "2026-02-01T00:00:00Z"}]
+    path.write_text(json.dumps(document))
+    rc, out, err = _run(store, model, capsys)
+    assert rc == 2 and out == ""
+    assert SENSITIVITY in err and "2 entries" in err
+    assert list(store.iter_ids(prefix="conc")) == []
+
+
+def test_a_library_failure_is_a_refusal_naming_the_cause_not_a_traceback(tmp_path, capsys):
+    """A calibration missing a coefficient the chain needs: the library raises
+    CalibrationError, and the tool reports it as a refusal (exit 2), not a crash."""
+    store, _ = _store(tmp_path, DECONVOLVED)
+    path = Path(store.get(SENSITIVITY)) / "calibration.json"
+    document = json.loads(path.read_text())
+    del document["entries"][0]["channels"]["ar_frac"]
+    path.write_text(json.dumps(document))
+    rc, out, err = _run(store, DECONVOLVED, capsys)
+    assert rc == 2 and out == ""
+    assert "CalibrationError" in err and "ar_frac" in err and "Traceback" not in err
+    assert list(store.iter_ids(prefix="conc")) == []

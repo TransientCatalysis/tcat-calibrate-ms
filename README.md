@@ -25,7 +25,10 @@ calibrations, an `ms_sensitivity` and an `ms_fragmentation`. The standard's laye
 state of the container, not of the quantity: raw counts in a tidy file with units and
 uncertainty per channel are the *canonical* layer. A `raw`-layer or `derived` signal is
 refused by name, as is a dataset that already records a calibration under
-`corrections_applied`. The dataset's `provenance` may be an inline record or the bare
+`corrections_applied`. Each calibration must have exactly one entry, and `--interpolation` must be
+`hold_constant`: interpolating between time-indexed entries is not wired yet, so anything
+else is refused rather than run as the first entry. A failure inside the chain (a missing
+coefficient, a missing column) is a refusal naming the cause, not a traceback. The dataset's `provenance` may be an inline record or the bare
 artifact id the data standard allows for hand-authored records; the tool does not read it.
 
 **Writes** `concentrations.csv` and a derived `dataset.json` that validates against the data

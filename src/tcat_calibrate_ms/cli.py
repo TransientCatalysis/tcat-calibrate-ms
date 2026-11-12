@@ -20,7 +20,6 @@ from tcat_calibrate_ms import __version__  # noqa: E402
 from tcat_tool.sdk.contract import RunContext, Tool, ToolError, entry_point
 from . import calibrate
 from tcat_kinetics import data
-from tcat_kinetics._cli import _short_name  # noqa: F401
 
 #: This repository, stamped into every record this tool writes (not hashed:
 #: the identity is the source digest; this says where that source lives).
@@ -29,7 +28,10 @@ SPOKE = "tcat-calibrate-ms"
 
 def _calibrate_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--interpolation", default="hold_constant",
-                   help="interpolation rule from the hub's registry")
+                   help="interpolation rule from the hub's registry, for a calibration with "
+                        "several time-indexed entries. Only `hold_constant` is implemented, and "
+                        "only for a calibration with ONE entry: any other value, and any "
+                        "calibration with more than one entry, is refused")
     p.add_argument("--sensor-model", default="ms-deconvolved-linear",
                    help="sensor model name from the hub's registry")
     p.add_argument("--floor-policy", default="apply",
@@ -46,6 +48,14 @@ def _calibrate_arguments(p: argparse.ArgumentParser) -> None:
 DECONVOLVED = "ms-deconvolved-linear"
 CLOSURE = "ms-relative-closure"
 SENSOR_MODELS = (DECONVOLVED, CLOSURE)
+
+#: The interpolation rules this spoke implements. `interpolation` is hashed, and
+#: until 2026-11 it was never read: every value ran the same code, which took a
+#: calibration's FIRST entry whatever the others said. A rule that is hashed and
+#: not read gives one computation several ids and claims a treatment the run did
+#: not apply. Time-indexed interpolation is not wired, so the one honest rule is
+#: hold_constant on a single entry, and everything else is refused.
+INTERPOLATIONS = ("hold_constant",)
 
 #: The layer this tool consumes, as the hub's declaration says (`signal`, layer
 #: canonical). The standard's layers name the state of the CONTAINER, not of the
@@ -187,6 +197,40 @@ def _read_calibrations(ctx, count: int) -> dict[str, dict]:
     return found
 
 
+def _require_one_entry_held_constant(parameters: dict, calibrations: dict) -> None:
+    """Refuse an interpolation rule or a calibration this spoke does not apply."""
+    rule = parameters.get("interpolation", "hold_constant")
+    if rule not in INTERPOLATIONS:
+        raise ToolError(
+            f"interpolation={rule!r} is not implemented here (this spoke implements "
+            f"{list(INTERPOLATIONS)}). Running the hold-constant code under another rule's "
+            "name would mint a trace under an id that claims a treatment it did not get.")
+    for kind, document in sorted(calibrations.items()):
+        n = len(document.get("entries") or [])
+        if n != 1:
+            raise ToolError(
+                f"calibration {document.get('calibration_id')} ({kind}) has {n} entries; this "
+                "spoke applies exactly one. Interpolating between time-indexed entries is not "
+                "wired yet, and taking the first entry of several would apply a calibration "
+                "the record says was superseded. Split the record, or wait for interpolation.")
+
+
+def _run(ctx: RunContext) -> None:
+    """The tool body, with library failures turned into refusals that name the cause.
+
+    The chain and the readers raise CalibrationError, KeyError, ValueError or
+    FileNotFoundError for an input they cannot use. Printed as a traceback, that
+    reads as a crash in this tool; it is a statement about an input, so it leaves
+    as a ToolError (exit 2, one line, no traceback) and nothing is committed.
+    """
+    try:
+        _calibrate(ctx)
+    except ToolError:
+        raise
+    except (calibrate.CalibrationError, KeyError, ValueError, FileNotFoundError) as exc:
+        raise ToolError(f"cannot calibrate {ctx.inputs[0]}: {type(exc).__name__}: {exc}") from exc
+
+
 def _calibrate(ctx: RunContext) -> None:
     """Raw ion counts to mole fractions, and say which points are bounds.
 
@@ -209,6 +253,7 @@ def _calibrate(ctx: RunContext) -> None:
     calibrations = _read_calibrations(ctx, len(ctx.inputs))
     sensitivity = calibrations["ms_sensitivity"]
     fragmentation = calibrations["ms_fragmentation"]
+    _require_one_entry_held_constant(ctx.parameters, calibrations)
 
     names = data.applied_correction_names(document)
     already = data.applied_correction_refs(document)
@@ -484,7 +529,7 @@ CALIBRATE = Tool(
     prefix="conc",
     help="Raw MS ion counts (a canonical-layer dataset) to mole fractions, flagging "
          "points that are bounds.",
-    run=_calibrate,
+    run=_run,
     # The contract minimum, not this chain's requirement. Counting inputs is the
     # wrong gate: what this tool needs is a sensitivity AND a cracking matrix,
     # and "you gave me a sensitivity but no fragmentation matrix" is a far more
