@@ -1,7 +1,7 @@
-"""ms-relative-closure: PSU's 2026 HPR-20 chain, held to its own algebra.
+"""ms-relative-closure: Penn State's 2026 HPR-20 chain, held to its own algebra.
 
-The reproduction of PSU's workbook values (196,470 fractions, within 5 ULP) runs
-where the data is, in the data spoke. These tests pin the structure: the order of
+The reproduction of the workbook's own values (to within a few ULP) runs where
+the data is, in the data spoke. These tests pin the structure: the order of
 the corrections, what the total is summed over, and what is refused.
 """
 
@@ -13,8 +13,10 @@ import pytest
 from tcat_calibrate_ms import calibrate as C
 from tcat_calibrate_ms.cli import _calibrate_hashed, CLOSURE, DECONVOLVED
 
-A = {"he_frac": 0.7359, "co_frac": 2.6387, "o2_frac": 1.6862, "ar_frac": 2.0249, "co2_frac": 1.5414}
-F = {"CO2->CO": 0.0883, "CO->CO2": 0.0016}
+#: Invented, round relative sensitivities and cracking fractions: no instrument's values.
+#: The tests below hold the chain to its algebra, which no particular number enters.
+A = {"he_frac": 0.75, "co_frac": 2.5, "o2_frac": 1.75, "ar_frac": 2.0, "co2_frac": 1.5}
+F = {"CO2->CO": 0.09, "CO->CO2": 0.002}
 
 
 def _sens(a=A, **extra):

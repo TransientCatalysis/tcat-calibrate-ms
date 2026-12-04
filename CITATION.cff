@@ -2,10 +2,10 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "tcat-calibrate-ms: the mass-spectrometer calibration chain (ordered cracking deconvolution, pressure normalisation, CO-tracking baseline, linear sensitivity) from raw ion counts to mole fractions"
 abstract: >-
-  Implements the declared tool `tcat-calibrate` for the PSU PRBS mass spectrometer. Instrument-specific by design; owned by the instrument lab.
+  Implements the declared tool `tcat-calibrate` for a quadrupole mass spectrometer on a PRBS reactor; the chains follow the calibration workbooks of Penn State's Hiden HPR-20. Instrument-specific by design; owned by the instrument lab.
 type: software
-version: 0.1.0
-date-released: "2026-09-09"
+version: 0.2.0
+date-released: "2026-11-12"
 license: MIT
 repository-code: "https://github.com/TransientCatalysis/tcat-calibrate-ms"
 keywords:
